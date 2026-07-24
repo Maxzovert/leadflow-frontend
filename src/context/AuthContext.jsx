@@ -37,8 +37,15 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (email, password) => {
     const { data } = await authApi.login({ email, password });
-    setUser(data.data.user);
-    return data.data.user;
+    // Prefer /me so we only treat the session as valid if the cookie stuck
+    try {
+      const me = await authApi.me();
+      setUser(me.data.data.user);
+      return me.data.data.user;
+    } catch {
+      setUser(data.data.user);
+      return data.data.user;
+    }
   }, []);
 
   const logout = useCallback(async () => {
