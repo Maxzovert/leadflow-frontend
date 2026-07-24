@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
@@ -11,6 +11,23 @@ import { LEAD_STATUSES } from '../constants';
 import { formatCurrency, formatDate, getErrorMessage } from '../utils/format';
 import { Reveal } from '../components/Reveal';
 
+function activityMeta(action = '') {
+  const lower = action.toLowerCase();
+  if (lower.includes('created')) {
+    return { tone: 'bg-sage-mist text-sage', tag: 'Created' };
+  }
+  if (lower.includes('assigned') || lower.includes('unassigned')) {
+    return { tone: 'bg-sky-100 text-sky-800', tag: 'Assignment' };
+  }
+  if (lower.includes('status')) {
+    return { tone: 'bg-amber-100 text-amber-900', tag: 'Status' };
+  }
+  if (lower.includes('note')) {
+    return { tone: 'bg-violet-100 text-violet-900', tag: 'Note' };
+  }
+  return { tone: 'bg-cream-2 text-ink-soft', tag: 'Update' };
+}
+
 export default function LeadDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -20,6 +37,7 @@ export default function LeadDetailPage() {
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState('');
   const [assignee, setAssignee] = useState('');
+  const [activityFilter, setActivityFilter] = useState('ALL');
   const [savingStatus, setSavingStatus] = useState(false);
   const [savingAssign, setSavingAssign] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -56,12 +74,37 @@ export default function LeadDetailPage() {
     (async () => {
       try {
         const { data } = await usersApi.list({ role: 'MEMBER' });
-        setMembers(data.data.users);
-      } catch {
-        /* ignore */
+        setMembers(data.data.users || []);
+      } catch (error) {
+        toast.error(getErrorMessage(error, 'Failed to load members'));
       }
     })();
   }, [isAdmin]);
+
+  const memberOptions = useMemo(
+    () => [
+      { value: '', label: 'Unassigned' },
+      ...members.map((m) => ({
+        value: m.id,
+        label: `${m.name}${m.email ? ` · ${m.email}` : ''}`,
+      })),
+    ],
+    [members]
+  );
+
+  const statusOptions = useMemo(
+    () => LEAD_STATUSES.map((s) => ({ value: s.value, label: s.label })),
+    []
+  );
+
+  const filteredActivity = useMemo(() => {
+    const items = lead?.activity || [];
+    if (activityFilter === 'ALL') return items;
+    return items.filter((item) => {
+      const tag = activityMeta(item.action).tag.toUpperCase();
+      return tag === activityFilter;
+    });
+  }, [lead, activityFilter]);
 
   const onStatusSave = async () => {
     setSavingStatus(true);
@@ -80,7 +123,7 @@ export default function LeadDetailPage() {
     setSavingAssign(true);
     try {
       await leadsApi.assign(id, assignee || null);
-      toast.success('Assignment updated');
+      toast.success(assignee ? 'Lead assigned' : 'Lead unassigned');
       await loadLead();
     } catch (error) {
       toast.error(getErrorMessage(error, 'Could not assign lead'));
@@ -145,7 +188,7 @@ export default function LeadDetailPage() {
 
       <Reveal delay={100} y={24}>
         <div className="grid gap-6 lg:grid-cols-3">
-          <section className="soft-card space-y-6 p-6 lg:col-span-2 sm:p-8">
+          <section className="soft-card space-y-6 overflow-visible p-6 lg:col-span-2 sm:p-8">
             <p className="label-caps">Details</p>
             <dl className="grid gap-5 sm:grid-cols-2">
               <div>
@@ -175,16 +218,14 @@ export default function LeadDetailPage() {
             </div>
           </section>
 
-          <section className="soft-card space-y-6 p-6 sm:p-8">
+          <section className="soft-card relative z-20 space-y-6 overflow-visible p-6 sm:p-8">
             <div className="space-y-3">
               <p className="label-caps">Update status</p>
-              <Select value={status} onChange={(e) => setStatus(e.target.value)}>
-                {LEAD_STATUSES.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </Select>
+              <Select
+                value={status}
+                options={statusOptions}
+                onChange={(e) => setStatus(e.target.value)}
+              />
               <Button className="w-full" loading={savingStatus} onClick={onStatusSave}>
                 Save status
               </Button>
@@ -192,15 +233,26 @@ export default function LeadDetailPage() {
 
             {isAdmin && (
               <div className="space-y-3 border-t border-line pt-6">
-                <p className="label-caps">Assign lead</p>
-                <Select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-                  <option value="">Unassigned</option>
-                  {members.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </Select>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="label-caps">Assign lead</p>
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-ink-soft">
+                    {members.length} member{members.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <Select
+                  value={assignee}
+                  options={memberOptions}
+                  placeholder="Choose a member"
+                  onChange={(e) => setAssignee(e.target.value)}
+                />
+                {members.length === 0 && (
+                  <p className="text-xs text-ink-soft">
+                    No members available.{' '}
+                    <Link to="/dashboard/users" className="font-semibold text-sage hover:underline">
+                      Create a member
+                    </Link>
+                  </p>
+                )}
                 <Button
                   variant="secondary"
                   className="w-full"
@@ -233,14 +285,19 @@ export default function LeadDetailPage() {
                 Add note →
               </Button>
             </form>
-            <ul className="mt-6">
+            <ul className="mt-6 space-y-3">
               {(lead.notes || []).length === 0 && (
-                <li className="text-sm text-ink-soft">No notes yet.</li>
+                <li className="rounded-[1.25rem] border border-dashed border-line px-4 py-6 text-center text-sm text-ink-soft">
+                  No notes yet. Add the first update above.
+                </li>
               )}
               {(lead.notes || []).map((note) => (
-                <li key={note.id} className="divider-row py-4 first:pt-0">
+                <li
+                  key={note.id}
+                  className="rounded-[1.25rem] border border-line/80 bg-[#fbfaf7] px-4 py-3"
+                >
                   <p className="text-sm text-ink">{note.note}</p>
-                  <p className="mt-1 text-xs text-ink-soft">
+                  <p className="mt-2 text-xs text-ink-soft">
                     {note.user_name} · {formatDate(note.created_at)}
                   </p>
                 </li>
@@ -248,23 +305,73 @@ export default function LeadDetailPage() {
             </ul>
           </section>
 
-          <section className="soft-card p-6 sm:p-8">
-            <h2 className="text-2xl font-extrabold tracking-tight">
-              Activity <span className="font-serif italic font-normal text-sage">timeline</span>
-            </h2>
-            <ol className="relative mt-6 space-y-0 border-l border-line pl-5">
-              {(lead.activity || []).length === 0 && (
-                <li className="text-sm text-ink-soft">No activity yet.</li>
-              )}
-              {(lead.activity || []).map((item) => (
-                <li key={item.id} className="relative pb-6 last:pb-0">
-                  <span className="absolute -left-[1.4rem] top-1.5 h-2.5 w-2.5 rounded-full bg-sage" />
-                  <p className="text-sm font-semibold text-ink">{item.action}</p>
-                  <p className="mt-0.5 text-xs text-ink-soft">
-                    {item.user_name || 'System'} · {formatDate(item.created_at)}
-                  </p>
+          <section className="soft-card overflow-visible p-6 sm:p-8">
+            <div className="flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <h2 className="text-2xl font-extrabold tracking-tight">
+                  Activity <span className="font-serif italic font-normal text-sage">timeline</span>
+                </h2>
+                <p className="mt-1 text-sm text-ink-soft">
+                  {(lead.activity || []).length} event
+                  {(lead.activity || []).length === 1 ? '' : 's'} logged
+                </p>
+              </div>
+              <div className="w-full sm:w-44">
+                <Select
+                  label="Filter"
+                  value={activityFilter}
+                  options={[
+                    { value: 'ALL', label: 'All events' },
+                    { value: 'CREATED', label: 'Created' },
+                    { value: 'ASSIGNMENT', label: 'Assignment' },
+                    { value: 'STATUS', label: 'Status' },
+                    { value: 'NOTE', label: 'Notes' },
+                  ]}
+                  onChange={(e) => setActivityFilter(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <ol className="mt-6 space-y-3">
+              {filteredActivity.length === 0 && (
+                <li className="rounded-[1.25rem] border border-dashed border-line px-4 py-10 text-center text-sm text-ink-soft">
+                  {activityFilter === 'ALL'
+                    ? 'No activity yet.'
+                    : 'No events match this filter.'}
                 </li>
-              ))}
+              )}
+              {filteredActivity.map((item, index) => {
+                const meta = activityMeta(item.action);
+                return (
+                  <li
+                    key={item.id}
+                    className="relative flex gap-3 rounded-[1.25rem] border border-line/80 bg-[#fbfaf7] px-4 py-3.5"
+                  >
+                    <div className="flex flex-col items-center pt-1">
+                      <span className="h-2.5 w-2.5 rounded-full bg-sage" />
+                      {index < filteredActivity.length - 1 && (
+                        <span className="mt-1 w-px flex-1 bg-line" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${meta.tone}`}
+                        >
+                          {meta.tag}
+                        </span>
+                        <span className="text-xs text-ink-soft">
+                          {formatDate(item.created_at)}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 text-sm font-semibold text-ink">{item.action}</p>
+                      <p className="mt-0.5 text-xs text-ink-soft">
+                        by {item.user_name || 'System'}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           </section>
         </div>

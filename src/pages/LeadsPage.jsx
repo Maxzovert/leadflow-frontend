@@ -27,6 +27,7 @@ export default function LeadsPage() {
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
   const [members, setMembers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [assigningId, setAssigningId] = useState(null);
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -59,9 +60,9 @@ export default function LeadsPage() {
     (async () => {
       try {
         const { data } = await usersApi.list({ role: 'MEMBER' });
-        setMembers(data.data.users);
-      } catch {
-        /* non-blocking */
+        setMembers(data.data.users || []);
+      } catch (error) {
+        toast.error(getErrorMessage(error, 'Failed to load members'));
       }
     })();
   }, [isAdmin]);
@@ -77,6 +78,37 @@ export default function LeadsPage() {
   const applySearch = (event) => {
     event?.preventDefault?.();
     updateFilter('search', searchInput.trim());
+  };
+
+  const handleAssign = async (leadId, memberId) => {
+    const assignedTo = memberId || null;
+    setAssigningId(leadId);
+    try {
+      const { data } = await leadsApi.assign(leadId, assignedTo);
+      const updated = data.data.lead;
+      setLeads((prev) =>
+        prev.map((lead) =>
+          lead.id === leadId
+            ? {
+                ...lead,
+                ...updated,
+                assigned_to: updated.assigned_to,
+                assigned_to_name: updated.assigned_to_name,
+                assigned_to_email: updated.assigned_to_email,
+              }
+            : lead
+        )
+      );
+      toast.success(
+        assignedTo
+          ? `Assigned to ${updated.assigned_to_name || 'member'}`
+          : 'Lead unassigned'
+      );
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Could not assign lead'));
+    } finally {
+      setAssigningId(null);
+    }
   };
 
   return (
@@ -125,7 +157,7 @@ export default function LeadsPage() {
           </Select>
           {isAdmin && (
             <Select
-              label="Assignee"
+              label="Filter by assignee"
               value={filters.assignedTo}
               onChange={(e) => updateFilter('assignedTo', e.target.value)}
             >
@@ -164,8 +196,18 @@ export default function LeadsPage() {
         </form>
       </Reveal>
 
+      {isAdmin && members.length === 0 && !loading && (
+        <div className="rounded-[1.35rem] border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          No members yet. Create a member under{' '}
+          <Link to="/dashboard/users" className="font-semibold underline">
+            Users
+          </Link>{' '}
+          to assign leads.
+        </div>
+      )}
+
       <Reveal delay={180} y={26}>
-        <div className="soft-card overflow-hidden px-2 sm:px-4">
+        <div className="soft-card overflow-visible px-2 sm:px-4">
           {loading && (
             <p className="px-4 py-12 text-center text-ink-soft">Loading leads…</p>
           )}
@@ -174,35 +216,64 @@ export default function LeadsPage() {
           )}
           {!loading &&
             leads.map((lead, index) => (
-              <Reveal key={lead.id} delay={Math.min(index * 60, 360)} y={16}>
-                <Link
-                  to={`/dashboard/leads/${lead.id}`}
-                  className="divider-row group block px-3 py-5 last:border-b-0 sm:px-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <p className="label-caps">
-                      {String(index + 1 + (meta.page - 1) * filters.limit).padStart(2, '0')} ·{' '}
-                      {lead.status.replace('_', ' ')}
-                    </p>
-                    <StatusBadge status={lead.status} />
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-end justify-between gap-4">
-                    <div>
-                      <h2 className="text-2xl font-bold tracking-tight text-ink transition group-hover:text-sage sm:text-3xl">
+              <Reveal key={lead.id} delay={Math.min(index * 40, 240)} y={10}>
+                <div className="divider-row relative z-0 px-3 py-3 last:border-b-0 sm:px-4">
+                  <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="label-caps !tracking-[0.14em]">
+                          {String(index + 1 + (meta.page - 1) * filters.limit).padStart(2, '0')} ·{' '}
+                          {lead.status.replace('_', ' ')}
+                        </p>
+                        <StatusBadge status={lead.status} />
+                      </div>
+                      <Link
+                        to={`/dashboard/leads/${lead.id}`}
+                        className="mt-1 block truncate text-lg font-bold tracking-tight text-ink transition hover:text-sage"
+                      >
                         {lead.name}
-                      </h2>
-                      <p className="mt-1 text-sm text-ink-soft">{lead.email}</p>
-                    </div>
-                    <div className="text-right text-sm text-ink-soft">
-                      <p className="font-semibold text-ink">{formatCurrency(lead.budget)}</p>
-                      <p>
-                        {isAdmin
-                          ? lead.assigned_to_name || 'Unassigned'
-                          : formatDate(lead.created_at)}
+                      </Link>
+                      <p className="mt-0.5 truncate text-xs text-ink-soft">
+                        {lead.email}
+                        <span className="mx-1.5 text-line">·</span>
+                        <span className="font-semibold text-ink">
+                          {formatCurrency(lead.budget)}
+                        </span>
                       </p>
                     </div>
+
+                    <div className="relative z-10 flex w-full shrink-0 items-center gap-3 sm:w-auto sm:max-w-xs">
+                      {isAdmin ? (
+                        <div className="min-w-0 flex-1 sm:w-52">
+                          <Select
+                            size="sm"
+                            value={lead.assigned_to || ''}
+                            disabled={assigningId === lead.id}
+                            options={[
+                              { value: '', label: 'Unassigned' },
+                              ...members.map((m) => ({
+                                value: m.id,
+                                label: m.name,
+                              })),
+                            ]}
+                            onChange={(e) => handleAssign(lead.id, e.target.value)}
+                          />
+                          {assigningId === lead.id && (
+                            <p className="mt-1 text-[11px] text-ink-soft">Saving…</p>
+                          )}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-ink-soft">{formatDate(lead.created_at)}</p>
+                      )}
+                      <Link
+                        to={`/dashboard/leads/${lead.id}`}
+                        className="shrink-0 text-xs font-semibold text-sage hover:underline"
+                      >
+                        Open →
+                      </Link>
+                    </div>
                   </div>
-                </Link>
+                </div>
               </Reveal>
             ))}
         </div>
